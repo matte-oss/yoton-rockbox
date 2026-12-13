@@ -35,12 +35,12 @@ jobs:
           mkdir -p ext/rockbox && cd ext/rockbox
           git init -q
           git remote add origin https://github.com/Rockbox/rockbox
-          if git fetch --depth 1 origin e929323b24b535774a4918e9e1a9b6c4d5e1cbc2; then
-            git checkout -q FETCH_HEAD
+          git fetch --shallow-since=2026-11-15 origin master
+          if git rev-parse -q --verify 441a356^{commit} >/dev/null; then
+            git checkout -q 441a356
           else
-            echo "base commit not available, using latest master"
-            git fetch --depth 1 origin master
-            git checkout -q FETCH_HEAD
+            echo "441a356 not found, using last commit before the patch date"
+            git checkout -q "$(git rev-list -1 --before='2026-11-23 08:00 +0000' FETCH_HEAD)"
           fi
           git log -1 --oneline
           git am ../../patches/*.patch
