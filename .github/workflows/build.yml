@@ -1,94 +1,23 @@
-name: build-ym03
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-
+name: build
+on: workflow_dispatch
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Fedora ships arm-none-eabi-gcc 15.2, the same compiler the author uses
-    container: fedora:43
     steps:
-      - name: Install tools
-        run: |
-          dnf install -y git make perl python3 zip unzip which diffutils patch findutils tar xz \
-            gcc gcc-c++ glibc-devel \
-            arm-none-eabi-gcc-cs arm-none-eabi-gcc-cs-c++ arm-none-eabi-binutils-cs arm-none-eabi-newlib
-          arm-none-eabi-gcc --version | head -1
-
       - uses: actions/checkout@v4
-
-      - name: Rockbox names for the compiler (arm-elf-eabi-*)
-        run: |
-          mkdir -p $HOME/xbin
-          for f in /usr/bin/arm-none-eabi-*; do
-            ln -sf "$f" "$HOME/xbin/arm-elf-eabi-${f##*/arm-none-eabi-}"
-          done
-          ls $HOME/xbin | head -5
-
-      - name: Get Rockbox at the patch base commit
-        run: |
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi zip perl
+      - run: |
           git config --global user.email ci@example.com
           git config --global user.name ci
-          git config --global --add safe.directory '*'
-          mkdir -p ext/rockbox && cd ext/rockbox
-          git init -q
-          git remote add origin https://github.com/Rockbox/rockbox
-          git fetch --shallow-since=2026-11-15 origin master
-          if git rev-parse -q --verify 441a356^{commit} >/dev/null; then
-            git checkout -q 441a356
-          else
-            echo "441a356 not found, using last commit before the patch date"
-            git checkout -q "$(git rev-list -1 --before='2026-11-23 08:00 +0000' FETCH_HEAD)"
-          fi
-          git log -1 --oneline
-          git am ../../patches/*.patch
-
-      - name: Build payloads
-        run: |
-          export PATH=$HOME/xbin:$PATH
-          make -C payloads ymon.bin nordump.bin nordump_rom.bin norprog.bin norprog0.bin stubjump.bin stub
-
-      - name: Build Rockbox
-        run: |
-          export PATH=$HOME/xbin:$PATH
+          git clone https://github.com/Rockbox/rockbox ext/rockbox
+          git -C ext/rockbox am ../../patches/*.patch
+      - run: |
+          export PATH="$PWD/tools/xbin:$PATH"
           mkdir -p build/ym03-main && cd build/ym03-main
           ../../ext/rockbox/tools/configure --target=yotonym03 --type=N
-          cd ../..
-          python3 tools/ym03_pagelink.py build/ym03-main link
-          ls -la build/ym03-main | head -40
-
-      - name: Build .rockbox folder (codecs) as zip
-        continue-on-error: true
-        run: |
-          export PATH=$HOME/xbin:$PATH
-          cd build/ym03-main
-          make -j4 zip || make -k -j4 zip || true
-          ls -la rockbox.zip .rockbox 2>&1 | head -20
-
-      - name: Collect
-        run: |
-          mkdir -p out/build/ym03-main out/payloads out/debug
-          cp build/ym03-main/rockbox.pages build/ym03-main/rockbox.ym03 out/build/ym03-main/
-          if [ -f build/ym03-main/rockbox.zip ]; then
-            cp build/ym03-main/rockbox.zip out/build/ym03-main/
-          elif [ -d build/ym03-main/.rockbox ]; then
-            (cd build/ym03-main && zip -r ../../out/build/ym03-main/rockbox.zip .rockbox)
-          else
-            echo "NO rockbox.zip produced" > out/build/ym03-main/NO_ROCKBOX_ZIP.txt
-          fi
-          cp payloads/*.bin payloads/*.raw out/payloads/ || true
-          cp build/ym03-main/*.elf build/ym03-main/*.map out/debug/ 2>/dev/null || true
-          find build/ym03-main -maxdepth 2 \( -name '*.elf' -o -name '*.map' \) -exec cp {} out/debug/ \;
-          cd out && zip -r ../ym03-build.zip build payloads && cd ..
-          (cd out/debug && zip -r ../../ym03-debug.zip . ) || true
-
+          make -j$(nproc)
+          make zip
       - uses: actions/upload-artifact@v4
         with:
-          name: ym03-build
-          path: ym03-build.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ym03-debug
-          path: ym03-debug.zip
+          name: rockbox-zip
+          path: build/ym03-main/rockbox.zip
