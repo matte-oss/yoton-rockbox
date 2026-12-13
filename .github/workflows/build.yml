@@ -1,0 +1,79 @@
+name: build-ym03
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Fedora ships arm-none-eabi-gcc 15.2, the same compiler the author uses
+    container: fedora:43
+    steps:
+      - name: Install tools
+        run: |
+          dnf install -y git make perl python3 zip unzip which diffutils patch findutils tar xz \
+            gcc gcc-c++ glibc-devel \
+            arm-none-eabi-gcc-cs arm-none-eabi-gcc-cs-c++ arm-none-eabi-binutils-cs arm-none-eabi-newlib
+          arm-none-eabi-gcc --version | head -1
+
+      - uses: actions/checkout@v4
+
+      - name: Rockbox names for the compiler (arm-elf-eabi-*)
+        run: |
+          mkdir -p $HOME/xbin
+          for f in /usr/bin/arm-none-eabi-*; do
+            ln -sf "$f" "$HOME/xbin/arm-elf-eabi-${f##*/arm-none-eabi-}"
+          done
+          ls $HOME/xbin | head -5
+
+      - name: Get Rockbox at the patch base commit
+        run: |
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+          git config --global --add safe.directory '*'
+          mkdir -p ext/rockbox && cd ext/rockbox
+          git init -q
+          git remote add origin https://github.com/Rockbox/rockbox
+          if git fetch --depth 1 origin e929323b24b535774a4918e9e1a9b6c4d5e1cbc2; then
+            git checkout -q FETCH_HEAD
+          else
+            echo "base commit not available, using latest master"
+            git fetch --depth 1 origin master
+            git checkout -q FETCH_HEAD
+          fi
+          git log -1 --oneline
+          git am ../../patches/*.patch
+
+      - name: Build payloads
+        run: |
+          export PATH=$HOME/xbin:$PATH
+          make -C payloads ymon.bin nordump.bin nordump_rom.bin norprog.bin norprog0.bin stubjump.bin stub
+
+      - name: Build Rockbox
+        run: |
+          export PATH=$HOME/xbin:$PATH
+          mkdir -p build/ym03-main && cd build/ym03-main
+          ../../ext/rockbox/tools/configure --target=yotonym03 --type=N
+          cd ../..
+          python3 tools/ym03_pagelink.py build/ym03-main link
+          ls -la build/ym03-main | head -40
+
+      - name: Collect
+        run: |
+          mkdir -p out/build/ym03-main out/payloads out/debug
+          cp build/ym03-main/rockbox.pages build/ym03-main/rockbox.ym03 build/ym03-main/rockbox.zip out/build/ym03-main/
+          cp payloads/*.bin payloads/*.raw out/payloads/ || true
+          cp build/ym03-main/*.elf build/ym03-main/*.map out/debug/ 2>/dev/null || true
+          find build/ym03-main -maxdepth 2 \( -name '*.elf' -o -name '*.map' \) -exec cp {} out/debug/ \;
+          cd out && zip -r ../ym03-build.zip build payloads && cd ..
+          (cd out/debug && zip -r ../../ym03-debug.zip . ) || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ym03-build
+          path: ym03-build.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ym03-debug
+          path: ym03-debug.zip
