@@ -59,10 +59,25 @@ jobs:
           python3 tools/ym03_pagelink.py build/ym03-main link
           ls -la build/ym03-main | head -40
 
+      - name: Build .rockbox folder (codecs) as zip
+        continue-on-error: true
+        run: |
+          export PATH=$HOME/xbin:$PATH
+          cd build/ym03-main
+          make -j4 zip || make -k -j4 zip || true
+          ls -la rockbox.zip .rockbox 2>&1 | head -20
+
       - name: Collect
         run: |
           mkdir -p out/build/ym03-main out/payloads out/debug
-          cp build/ym03-main/rockbox.pages build/ym03-main/rockbox.ym03 build/ym03-main/rockbox.zip out/build/ym03-main/
+          cp build/ym03-main/rockbox.pages build/ym03-main/rockbox.ym03 out/build/ym03-main/
+          if [ -f build/ym03-main/rockbox.zip ]; then
+            cp build/ym03-main/rockbox.zip out/build/ym03-main/
+          elif [ -d build/ym03-main/.rockbox ]; then
+            (cd build/ym03-main && zip -r ../../out/build/ym03-main/rockbox.zip .rockbox)
+          else
+            echo "NO rockbox.zip produced" > out/build/ym03-main/NO_ROCKBOX_ZIP.txt
+          fi
           cp payloads/*.bin payloads/*.raw out/payloads/ || true
           cp build/ym03-main/*.elf build/ym03-main/*.map out/debug/ 2>/dev/null || true
           find build/ym03-main -maxdepth 2 \( -name '*.elf' -o -name '*.map' \) -exec cp {} out/debug/ \;
